@@ -1,0 +1,315 @@
+from fastapi import APIRouter, Depends, HTTPException, status, Query
+from typing import List, Optional
+from .. import database
+from ..auth import get_current_user
+from ..models import (
+    TicketCreate,
+    TicketUpdate,
+    TicketResponse,
+    TicketStatus,
+    TicketSummary,
+    TicketHistoryResponse,
+)
+
+router = APIRouter(prefix="/api/tickets", tags=["tickets"])
+
+
+def verify_ticket_access(ticket_id: int, user_id: int, role: str):
+    """Verify user has access to ticket. Returns ticket dict or None (404)."""
+    if role == "admin":
+        result = database.execute_query_one(
+            "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
+        )
+        return result if result else None
+
+    result = database.execute_query_one(
+        """SELECT id FROM tickets WHERE id = %s
+           AND (reported_by = %s OR assigned_to = %s)""",
+        (ticket_id, user_id, user_id),
+    )
+    return result if result else None
+
+    ticket = database.execute_query_one(
+        """SELECT id FROM tickets WHERE id = %s
+           AND (reported_by = %s OR assigned_to = %s)""",
+        (ticket_id, user_id, user_id),
+    )
+    return ticket[0] if ticket else None
+
+
+@router.get("", response_model=List[TicketResponse])
+def list_tickets(
+    software_id: Optional[int] = Query(None),
+    assigned_to: Optional[int] = Query(None),
+    status: Optional[str] = Query(None),
+    priority: Optional[str] = Query(None),
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user["role"] == "admin":
+        query = "SELECT * FROM tickets WHERE 1=1"
+        params = []
+    else:
+        query = "SELECT * FROM tickets WHERE (reported_by = %s OR assigned_to = %s)"
+        params = [current_user["id"], current_user["id"]]
+        if software_id or assigned_to or status or priority:
+            query += " AND ("
+            has_prev = False
+
+    params = []
+
+    if current_user["role"] != "admin":
+        query = "SELECT * FROM tickets WHERE (reported_by = %s OR assigned_to = %s)"
+        params = [current_user["id"], current_user["id"]]
+    else:
+        query = "SELECT * FROM tickets WHERE 1=1"
+        params = []
+
+    if software_id:
+        query += " AND software_id = %s"
+        params.append(software_id)
+    if assigned_to:
+        query += " AND assigned_to = %s"
+        params.append(assigned_to)
+    if status:
+        query += " AND status = %s"
+        params.append(status)
+    if priority:
+        query += " AND priority = %s"
+        params.append(priority)
+
+    query += " ORDER BY created_at DESC"
+
+    tickets = database.execute_query_all(query, tuple(params))
+    return tickets or []
+
+
+@router.post("", response_model=TicketResponse, status_code=status.HTTP_201_CREATED)
+def create_ticket(ticket: TicketCreate, current_user: dict = Depends(get_current_user)):
+    software = database.execute_query_one(
+        "SELECT id FROM software WHERE id = %s", (ticket.software_id,)
+    )
+    if not software:
+        raise HTTPException(status_code=404, detail="Software not found")
+
+    if ticket.assigned_to:
+        dev = database.execute_query_one(
+            "SELECT id FROM developers WHERE id = %s", (ticket.assigned_to,)
+        )
+        if not dev:
+            raise HTTPException(status_code=404, detail="Developer not found")
+
+    ticket_id = database.execute_insert(
+        "INSERT INTO tickets (title, description, status, priority, software_id, reported_by, assigned_to) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (
+            ticket.title,
+            ticket.description,
+            TicketStatus.open.value,
+            ticket.priority.value if ticket.priority else "medium",
+            ticket.software_id,
+            current_user["id"],
+            ticket.assigned_to,
+        ),
+    )
+
+    database.execute_update(
+        "INSERT INTO ticket_history (ticket_id, changed_by, change_type, new_value) VALUES (%s, %s, %s, %s)",
+        (ticket_id, current_user["id"], "created", "open"),
+    )
+
+    result = database.execute_query_one("SELECT * FROM tickets WHERE id = %s", (ticket_id,))
+    return result
+
+
+@router.get("/summary", response_model=List[TicketSummary])
+def get_ticket_summary(
+    software_id: Optional[int] = Query(None),
+    current_user: dict = Depends(get_current_user),
+):
+    query = "SELECT * FROM ticket_summary WHERE 1=1"
+    params = []
+    if software_id:
+        query += " AND software_id = %s"
+        params.append(software_id)
+
+    summary = database.execute_query_all(
+        query, tuple(params) if params else None
+    )
+    return summary or []
+
+
+@router.get("/{ticket_id}/history", response_model=List[TicketHistoryResponse])
+def get_ticket_history(ticket_id: int, current_user: dict = Depends(get_current_user)):
+    ticket = database.execute_query_one(
+        "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
+    )
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    history = database.execute_query_all(
+        "SELECT * FROM ticket_history WHERE ticket_id = %s ORDER BY timestamp DESC",
+        (ticket_id,),
+    )
+    return history or []
+
+
+@router.post("/{ticket_id}/assign")
+def assign_ticket(
+    ticket_id: int,
+    developer_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user["role"] not in ["admin", "developer"]:
+        raise HTTPException(status_code=403, detail="Only admins can assign tickets")
+
+    ticket = database.execute_query_one(
+        "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
+    )
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    developer = database.execute_query_one(
+        "SELECT id FROM developers WHERE id = %s", (developer_id,)
+    )
+    if not developer:
+        raise HTTPException(status_code=404, detail="Developer not found")
+
+    database.execute_update(
+        "UPDATE tickets SET assigned_to = %s, status = 'in_progress' WHERE id = %s",
+        (developer_id, ticket_id),
+    )
+
+    database.execute_update(
+        "INSERT INTO ticket_history (ticket_id, changed_by, change_type, old_value, new_value) VALUES (%s, %s, %s, %s, %s)",
+        (
+            ticket_id,
+            current_user["id"],
+            "assigned",
+            "unassigned",
+            f"developer:{developer_id}",
+        ),
+    )
+
+    return {"message": "Ticket assigned successfully"}
+
+
+@router.post("/{ticket_id}/status")
+def update_ticket_status(
+    ticket_id: int,
+    new_status: str,
+    current_user: dict = Depends(get_current_user),
+):
+    valid_statuses = ["open", "in_progress", "resolved", "closed", "rejected"]
+    if new_status not in valid_statuses:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}"
+        )
+
+    ticket = database.execute_query_one(
+        "SELECT id, status FROM tickets WHERE id = %s", (ticket_id,)
+    )
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    old_status = ticket["status"]
+
+    if new_status == "resolved":
+        database.execute_update(
+            "UPDATE tickets SET status = %s, resolved_at = NOW() WHERE id = %s",
+            (new_status, ticket_id),
+        )
+    else:
+        database.execute_update(
+            "UPDATE tickets SET status = %s WHERE id = %s",
+            (new_status, ticket_id),
+        )
+
+    database.execute_update(
+        "INSERT INTO ticket_history (ticket_id, changed_by, change_type, old_value, new_value) VALUES (%s, %s, %s, %s, %s)",
+        (ticket_id, current_user["id"], "status_changed", old_status, new_status),
+    )
+
+    return {"message": f"Status updated to {new_status}"}
+
+
+@router.get("/{ticket_id}", response_model=TicketResponse)
+def get_ticket(ticket_id: int, current_user: dict = Depends(get_current_user)):
+    access = verify_ticket_access(ticket_id, current_user["id"], current_user["role"])
+    if not access:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    ticket = database.execute_query_one(
+        """
+        SELECT t.*, s.name as software_name
+        FROM tickets t
+        JOIN software s ON t.software_id = s.id
+        WHERE t.id = %s
+    """,
+        (ticket_id,),
+    )
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
+
+
+@router.put("/{ticket_id}", response_model=TicketResponse)
+def update_ticket(
+    ticket_id: int, ticket: TicketUpdate, current_user: dict = Depends(get_current_user)
+):
+    access = verify_ticket_access(ticket_id, current_user["id"], current_user["role"])
+    if not access:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    existing = database.execute_query_one(
+        "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    updates = []
+    params = []
+    if ticket.title is not None:
+        updates.append("title = %s")
+        params.append(ticket.title)
+    if ticket.description is not None:
+        updates.append("description = %s")
+        params.append(ticket.description)
+    if ticket.status is not None:
+        updates.append("status = %s")
+        params.append(ticket.status.value)
+    if ticket.priority is not None:
+        updates.append("priority = %s")
+        params.append(ticket.priority.value)
+    if ticket.assigned_to is not None:
+        updates.append("assigned_to = %s")
+        params.append(ticket.assigned_to)
+
+    if updates:
+        params.append(ticket_id)
+        database.execute_update(
+            f"UPDATE tickets SET {', '.join(updates)} WHERE id = %s",
+            tuple(params),
+        )
+
+    result = database.execute_query_one("SELECT * FROM tickets WHERE id = %s", (ticket_id,))
+    return result
+
+
+@router.delete("/{ticket_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_ticket(ticket_id: int, current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can delete tickets")
+
+    access = verify_ticket_access(ticket_id, current_user["id"], current_user["role"])
+    if not access:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    existing = database.execute_query_one(
+        "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    database.execute_update(
+        "DELETE FROM tickets WHERE id = %s", (ticket_id,)
+    )
+    return None
