@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, Request
+from fastapi import FastAPI, Depends, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -6,6 +6,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from .routes import auth, users, software, developers, tickets
+from .auth import get_current_user
 
 limiter = Limiter(key_func=get_remote_address)
 
@@ -65,7 +66,10 @@ def health_check():
 
 
 @app.get("/api/stats")
-def get_stats(current_user=Depends(lambda: None)):
+def get_stats(current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required")
+
     from . import database
 
     def _count(sql: str) -> int:
