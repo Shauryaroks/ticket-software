@@ -31,10 +31,22 @@ def verify_ticket_access(ticket_id: int, user_id: int, role: str):
 def list_tickets(
     software_id: Optional[int] = Query(None),
     assigned_to: Optional[int] = Query(None),
+    unassigned: Optional[bool] = Query(
+        None,
+        description="If true, return only tickets with assigned_to IS NULL. "
+                    "If false, return only tickets with assigned_to IS NOT NULL. "
+                    "Mutually exclusive with assigned_to.",
+    ),
     status: Optional[str] = Query(None),
     priority: Optional[str] = Query(None),
     current_user: dict = Depends(get_current_user),
 ):
+    if unassigned is not None and assigned_to is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="Pass either ?unassigned=true OR ?assigned_to=N, not both.",
+        )
+
     base_select = """
         SELECT
             t.id, t.title, t.description, t.status, t.priority,
@@ -63,6 +75,10 @@ def list_tickets(
     if assigned_to is not None:
         query += " AND t.assigned_to = %s"
         params.append(assigned_to)
+    if unassigned is True:
+        query += " AND t.assigned_to IS NULL"
+    elif unassigned is False:
+        query += " AND t.assigned_to IS NOT NULL"
     if status is not None:
         query += " AND t.status = %s"
         params.append(status)
