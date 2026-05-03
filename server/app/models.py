@@ -53,10 +53,10 @@ class UserResponse(BaseModel):
     id: int
     username: str
     email: str
-    full_name: Optional[str]
+    full_name: Optional[str] = None
     role: str
-    department: Optional[str]
-    phone: Optional[str]
+    department: Optional[str] = None
+    phone: Optional[str] = None
     created_at: datetime
 
 
@@ -78,9 +78,9 @@ class SoftwareUpdate(BaseModel):
 class SoftwareResponse(BaseModel):
     id: int
     name: str
-    version: Optional[str]
-    description: Optional[str]
-    platform: Optional[str]
+    version: Optional[str] = None
+    description: Optional[str] = None
+    platform: Optional[str] = None
     created_at: datetime
 
 
@@ -101,7 +101,7 @@ class DeveloperUpdate(BaseModel):
 class DeveloperResponse(BaseModel):
     id: int
     user_id: int
-    skill_set: Optional[str]
+    skill_set: Optional[str] = None
     experience_years: int
     status: str
     created_at: datetime
@@ -129,15 +129,15 @@ class TicketUpdate(BaseModel):
 class TicketResponse(BaseModel):
     id: int
     title: str
-    description: Optional[str]
+    description: Optional[str] = None
     status: str
     priority: str
     software_id: int
     reported_by: int
-    assigned_to: Optional[int]
+    assigned_to: Optional[int] = None
     created_at: datetime
     updated_at: datetime
-    resolved_at: Optional[datetime]
+    resolved_at: Optional[datetime] = None
     software_name: Optional[str] = None
     reported_by_name: Optional[str] = None
     assigned_to_name: Optional[str] = None
@@ -149,8 +149,8 @@ class TicketHistoryResponse(BaseModel):
     ticket_id: int
     changed_by: int
     change_type: str
-    old_value: Optional[str]
-    new_value: Optional[str]
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
     timestamp: datetime
 
 
@@ -194,7 +194,7 @@ class DeveloperWorkload(BaseModel):
 class SoftwareStats(BaseModel):
     id: int
     name: str
-    version: Optional[str]
+    version: Optional[str] = None
     total_tickets: int
     open_tickets: int
     in_progress_tickets: int
