@@ -1,9 +1,20 @@
+import logging
 import mysql.connector
 from mysql.connector import pooling
 from contextlib import contextmanager
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type, before_sleep_log
 from .config import DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
 
+logger = logging.getLogger(__name__)
 
+
+@retry(
+    wait=wait_exponential(multiplier=1, min=2, max=30),
+    stop=stop_after_attempt(15),
+    retry=retry_if_exception_type(mysql.connector.Error),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
+    reraise=True,
+)
 def init_db():
     temp_pool = pooling.MySQLConnectionPool(
         pool_name="init_pool",
@@ -296,8 +307,6 @@ def init_db():
     cursor.close()
     conn.close()
 
-
-init_db()
 
 connection_pool = pooling.MySQLConnectionPool(
     pool_name="app_pool",
