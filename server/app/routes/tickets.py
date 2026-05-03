@@ -15,26 +15,16 @@ router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 
 
 def verify_ticket_access(ticket_id: int, user_id: int, role: str):
-    """Verify user has access to ticket. Returns ticket dict or None (404)."""
+    """Verify user has access to ticket. Returns the ticket row dict, or None (404)."""
     if role == "admin":
-        result = database.execute_query_one(
+        return database.execute_query_one(
             "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
         )
-        return result if result else None
-
-    result = database.execute_query_one(
-        """SELECT id FROM tickets WHERE id = %s
-           AND (reported_by = %s OR assigned_to = %s)""",
+    return database.execute_query_one(
+        """SELECT id FROM tickets
+           WHERE id = %s AND (reported_by = %s OR assigned_to = %s)""",
         (ticket_id, user_id, user_id),
     )
-    return result if result else None
-
-    ticket = database.execute_query_one(
-        """SELECT id FROM tickets WHERE id = %s
-           AND (reported_by = %s OR assigned_to = %s)""",
-        (ticket_id, user_id, user_id),
-    )
-    return ticket[0] if ticket else None
 
 
 @router.get("", response_model=List[TicketResponse])
@@ -45,42 +35,44 @@ def list_tickets(
     priority: Optional[str] = Query(None),
     current_user: dict = Depends(get_current_user),
 ):
+    base_select = """
+        SELECT
+            t.id, t.title, t.description, t.status, t.priority,
+            t.software_id, t.reported_by, t.assigned_to,
+            t.created_at, t.updated_at, t.resolved_at,
+            s.name AS software_name,
+            ur.full_name AS reported_by_name,
+            ua.full_name AS assigned_to_name
+        FROM tickets t
+        JOIN software s ON t.software_id = s.id
+        JOIN users ur ON t.reported_by = ur.id
+        LEFT JOIN developers d ON t.assigned_to = d.id
+        LEFT JOIN users ua ON d.user_id = ua.id
+    """
+
     if current_user["role"] == "admin":
-        query = "SELECT * FROM tickets WHERE 1=1"
-        params = []
+        query = base_select + " WHERE 1=1"
+        params: list = []
     else:
-        query = "SELECT * FROM tickets WHERE (reported_by = %s OR assigned_to = %s)"
+        query = base_select + " WHERE (t.reported_by = %s OR t.assigned_to = %s)"
         params = [current_user["id"], current_user["id"]]
-        if software_id or assigned_to or status or priority:
-            query += " AND ("
-            has_prev = False
 
-    params = []
-
-    if current_user["role"] != "admin":
-        query = "SELECT * FROM tickets WHERE (reported_by = %s OR assigned_to = %s)"
-        params = [current_user["id"], current_user["id"]]
-    else:
-        query = "SELECT * FROM tickets WHERE 1=1"
-        params = []
-
-    if software_id:
-        query += " AND software_id = %s"
+    if software_id is not None:
+        query += " AND t.software_id = %s"
         params.append(software_id)
-    if assigned_to:
-        query += " AND assigned_to = %s"
+    if assigned_to is not None:
+        query += " AND t.assigned_to = %s"
         params.append(assigned_to)
-    if status:
-        query += " AND status = %s"
+    if status is not None:
+        query += " AND t.status = %s"
         params.append(status)
-    if priority:
-        query += " AND priority = %s"
+    if priority is not None:
+        query += " AND t.priority = %s"
         params.append(priority)
 
-    query += " ORDER BY created_at DESC"
+    query += " ORDER BY t.created_at DESC"
 
-    tickets = database.execute_query_all(query, tuple(params))
-    return tickets or []
+    return database.execute_query_all(query, tuple(params) if params else None)
 
 
 @router.post("", response_model=TicketResponse, status_code=status.HTTP_201_CREATED)
