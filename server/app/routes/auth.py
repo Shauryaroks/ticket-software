@@ -27,15 +27,27 @@ def register(request: Request, user: UserCreate):
         )
 
     password_hash = get_password_hash(user.password)
+
     user_id = database.execute_insert(
-        "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
-        (user.username, user.email, password_hash),
+        """INSERT INTO users
+               (username, email, password_hash, full_name, role, department, phone)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (
+            user.username,
+            user.email,
+            password_hash,
+            user.full_name,
+            user.role.value if user.role else "employee",
+            user.department,
+            user.phone,
+        ),
     )
 
-    result = database.execute_query_one(
-        "SELECT id, username, email, created_at FROM users WHERE id = %s", (user_id,)
+    return database.execute_query_one(
+        """SELECT id, username, email, full_name, role, department, phone, created_at
+             FROM users WHERE id = %s""",
+        (user_id,),
     )
-    return result
 
 
 @router.post("/login", response_model=Token)
