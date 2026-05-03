@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -10,6 +11,19 @@ from .auth import get_current_user
 
 limiter = Limiter(key_func=get_remote_address)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: initialize DB schema with tenacity retry (Phase 11 / FIX-07)
+    # Decorated init_db() handles MySQL boot-ordering races; lifespan replaces
+    # the deprecated bare module-import init pattern (D-26, D-27).
+    from . import database
+    database.init_db()
+    yield
+    # Shutdown: nothing to clean up — connection_pool is lazy and the
+    # process-exit path closes outstanding sockets via mysql-connector.
+
+
 app = FastAPI(
     title="Ticket Software API",
     version="1.0.0",
@@ -17,6 +31,7 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
     openapi_url="/openapi.json",
+    lifespan=lifespan,
 )
 
 
