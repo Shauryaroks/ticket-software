@@ -1,0 +1,430 @@
+\documentclass[12pt,a4paper]{article}
+
+% -------- Packages --------
+\usepackage{geometry}
+\geometry{margin=1in}
+
+\usepackage{setspace}
+\onehalfspacing
+
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{xcolor}
+
+% -------- Times New Roman --------
+\usepackage{mathptmx}
+
+% -------- Justified Alignment --------
+\usepackage{ragged2e}
+\justifying
+
+% -------- Code listing style --------
+\lstset{
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{blue!70!black}\bfseries,
+    commentstyle=\color{gray},
+    stringstyle=\color{red!60!black},
+    breaklines=true,
+    frame=single,
+    framesep=4pt,
+    showstringspaces=false,
+    language=SQL
+}
+
+% -------- Header/Footer --------
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{Ticket Tracking Database System}
+\rhead{UCS310 -- DBMS}
+\rfoot{\thepage}
+
+\begin{document}
+
+% -------- Title Page --------
+\begin{center}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{image.png}
+\end{figure}
+\vspace{1cm}
+
+\Large \textbf{Software Issue Ticket Tracking and}\\
+\Large \textbf{Resolution Database System}
+
+\vspace{1cm}
+
+\large
+Course Name \& Code: \textbf{UCS310 -- Database Management Systems} \\[0.3cm]
+Degree \& Year: \textbf{B.Tech (2nd Year)} \\[0.3cm]
+Department: \textbf{Computer Engineering} \\[0.3cm]
+Institute Name: \textbf{Thapar Institute of Engineering and Technology} \\[0.5cm]
+
+\textbf{Group Members:} \\[0.2cm]
+Shaurya Garg -- Roll No: 1024030800 \\[0.2cm]
+Namit Adlakha -- Roll No: 1024030803 \\[0.2cm]
+
+\vspace{0.5cm}
+
+Academic Year: \textbf{2025--2026}
+
+\vfill
+\end{center}
+
+\newpage
+
+% -------- Introduction --------
+\section{Introduction}
+
+In modern software-driven organizations, the efficient management of bug
+reports, feature requests, and operational issues is essential to ensure
+system reliability, accountability, and timely resolution. Issues are
+typically reported by employees or end users, triaged by administrators,
+assigned to developers based on availability and skill, and tracked through
+several status transitions until they are resolved or closed.
+
+Traditional, ad-hoc methods such as email threads, shared spreadsheets, or
+free-form chat suffer from serious limitations including data redundancy,
+inconsistent state, weak traceability of who changed what and when,
+and an inability to handle concurrent updates safely. These shortcomings
+motivate a database-backed ticket tracking system whose source of truth
+is a normalized relational schema.
+
+This project presents the design and implementation of a \textbf{Software
+Issue Ticket Tracking and Resolution Database System} centred on core
+DBMS concepts: schema design, normalization, referential integrity,
+stored procedures, triggers, views, user-defined functions, transactions,
+and concurrency control. The system is exposed through a thin
+FastAPI-based service layer in front of a MySQL database, with role-based
+access for employees, developers, and administrators.
+
+% -------- Problem Statement --------
+\section{Problem Statement}
+
+Organizations that maintain multiple software products receive a steady
+stream of issue reports from internal users and external customers. Without
+a centralized, well-structured database the following problems recur:
+
+\begin{itemize}
+    \item Duplicate issue reporting and inconsistent records across teams.
+    \item Difficulty in tracking the current status and full history of a
+          ticket from creation to closure.
+    \item Lack of accountability and visibility into developer assignment
+          and workload balance.
+    \item No principled handling of Service Level Agreement (SLA) deadlines
+          across different priority classes.
+    \item Poor support for concurrent updates by multiple users without
+          lost updates or stale reads.
+\end{itemize}
+
+A centralized DBMS-based solution is therefore needed that enforces
+consistency through constraints, supports auditability through history
+tracking, and serves analytical queries efficiently through views.
+
+% -------- Objectives --------
+\section{Objectives of the Project}
+
+\begin{itemize}
+    \item Analyse the problem domain and identify the relevant entities,
+          attributes, and relationships.
+    \item Design an Entity-Relationship (ER) model and convert it to a
+          relational schema with appropriate primary and foreign keys.
+    \item Normalize all relations up to 3NF / BCNF to minimize redundancy
+          and update anomalies.
+    \item Implement the schema in MySQL with referential integrity using
+          \texttt{ON DELETE CASCADE} and \texttt{ON DELETE SET NULL}
+          semantics where appropriate.
+    \item Implement stored procedures, triggers, user-defined functions,
+          and views to encode business rules inside the database.
+    \item Use transactions and connection pooling to guarantee ACID
+          properties under concurrent multi-user access.
+    \item Provide a thin role-based service layer (employee / developer /
+          admin) so that the database can be exercised end-to-end.
+\end{itemize}
+
+% -------- Entity Relationship Diagram --------
+\section{Entity Relationship Diagram}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{er_diagram.png}
+\caption{Entity Relationship Diagram of the Ticket Tracking System}
+\label{fig:er}
+\end{figure}
+
+The schema is built around five core entities:
+
+\begin{itemize}
+    \item \textbf{User} -- a person who interacts with the system in one of
+          three roles: \emph{employee} (reports tickets), \emph{developer}
+          (resolves tickets), or \emph{admin} (manages users, software,
+          and assignments).
+    \item \textbf{Software} -- a tracked product or application against
+          which tickets are filed (name, version, platform).
+    \item \textbf{Developer} -- an extension of a user with developer-only
+          attributes such as \texttt{skill\_set}, \texttt{experience\_years},
+          and an availability \texttt{status} (\emph{available, busy,
+          on\_leave}). Implemented as a separate relation linked to
+          \texttt{users} by a \texttt{UNIQUE} foreign key, modelling an
+          ``is-a'' specialization without nullable columns on
+          \texttt{users}.
+    \item \textbf{Ticket} -- the central entity, recording title,
+          description, status, priority, and FK references to the reporting
+          user, the assigned developer, and the affected software, along
+          with creation, update, and resolution timestamps.
+    \item \textbf{Ticket History} -- an append-only audit log of changes to
+          a ticket (status transitions, reassignment, deletion), capturing
+          who made the change and when.
+\end{itemize}
+
+\noindent The principal relationships are:
+\textit{User} 1\,:\,N \textit{Ticket} (reports);
+\textit{Software} 1\,:\,N \textit{Ticket} (contains);
+\textit{Developer} 1\,:\,N \textit{Ticket} (assigned to);
+\textit{User} 1\,:\,1 \textit{Developer} (specialization);
+\textit{Ticket} 1\,:\,N \textit{Ticket History} (logs);
+\textit{User} 1\,:\,N \textit{Ticket History} (changed by).
+
+% -------- Schema --------
+\section{Relational Schema}
+
+The relational schema derived from the ER model is summarized below. Bold
+attributes are primary keys; italicised attributes are foreign keys.
+
+\begin{longtable}{p{3.2cm} p{11.2cm}}
+\toprule
+\textbf{Relation} & \textbf{Attributes} \\
+\midrule
+\endhead
+\texttt{users} &
+\textbf{id}, username (UQ), email (UQ), password\_hash, full\_name,
+role $\in$ \{employee, developer, admin\}, department, phone, created\_at \\
+\texttt{software} &
+\textbf{id}, name, version, description, platform, created\_at \\
+\texttt{developers} &
+\textbf{id}, \textit{user\_id} (UQ $\rightarrow$ users.id), skill\_set,
+experience\_years, status $\in$ \{available, busy, on\_leave\}, created\_at \\
+\texttt{tickets} &
+\textbf{id}, title, description,
+status $\in$ \{open, in\_progress, resolved, closed, rejected\},
+priority $\in$ \{low, medium, high, critical\},
+\textit{software\_id} $\rightarrow$ software.id,
+\textit{reported\_by} $\rightarrow$ users.id,
+\textit{assigned\_to} $\rightarrow$ developers.id,
+created\_at, updated\_at, resolved\_at \\
+\texttt{ticket\_history} &
+\textbf{id},
+\textit{ticket\_id} $\rightarrow$ tickets.id,
+\textit{changed\_by} $\rightarrow$ users.id,
+change\_type, old\_value, new\_value, timestamp \\
+\bottomrule
+\end{longtable}
+
+% -------- Normalization --------
+\section{Normalization}
+
+Functional dependencies were identified for each relation and the schema
+was progressively normalized:
+
+\begin{itemize}
+    \item \textbf{1NF} -- all attributes are atomic; multivalued fields such
+          as a developer's skill list are stored as a single
+          \texttt{TEXT} column, and could be further normalized into a
+          \texttt{developer\_skills} relation if many-to-many semantics
+          are needed.
+    \item \textbf{2NF} -- every non-key attribute depends on the whole
+          primary key. Since all relations use a surrogate single-column
+          \texttt{id} as the primary key, partial dependencies are
+          eliminated by construction.
+    \item \textbf{3NF} -- transitive dependencies are removed. Notably,
+          developer-specific attributes (\texttt{skill\_set},
+          \texttt{experience\_years}, availability \texttt{status})
+          are factored out of \texttt{users} into the
+          \texttt{developers} relation, so that a non-developer's row
+          carries no NULL developer columns.
+    \item \textbf{BCNF} -- every non-trivial functional dependency has a
+          superkey on its left-hand side. The schema is in BCNF for all
+          relations.
+\end{itemize}
+
+% -------- Database Implementation --------
+\section{Database Implementation}
+
+\subsection{DDL and Constraints}
+
+The schema is created idempotently in MySQL using
+\texttt{CREATE TABLE IF NOT EXISTS} and ENUM types for status and
+priority fields. Referential integrity is enforced with foreign keys and
+deletion semantics chosen per relationship:
+
+\begin{itemize}
+    \item \texttt{developers.user\_id} -- \texttt{ON DELETE CASCADE};
+          deleting a user removes the developer profile.
+    \item \texttt{tickets.software\_id}, \texttt{tickets.reported\_by} --
+          \texttt{ON DELETE CASCADE}.
+    \item \texttt{tickets.assigned\_to} -- \texttt{ON DELETE SET NULL};
+          if a developer is removed, their tickets become unassigned
+          rather than being lost.
+    \item \texttt{ticket\_history.ticket\_id} and
+          \texttt{ticket\_history.changed\_by} -- \texttt{ON DELETE CASCADE}.
+\end{itemize}
+
+\subsection{Views for Reporting}
+
+Three views encapsulate frequently used analytical queries:
+
+\begin{itemize}
+    \item \texttt{ticket\_summary} -- joins tickets with software, the
+          reporting user, and the assigned developer, and exposes
+          \texttt{resolution\_time\_hours} computed via
+          \texttt{TIMESTAMPDIFF}.
+    \item \texttt{developer\_workload} -- per-developer counts of assigned,
+          in-progress, and resolved tickets, aggregated with
+          \texttt{GROUP BY} and conditional sums.
+    \item \texttt{software\_ticket\_stats} -- per-software ticket counts
+          broken down by status, useful for product-level dashboards.
+\end{itemize}
+
+\subsection{Stored Procedures}
+
+Business operations are wrapped in stored procedures so that callers
+cannot violate invariants:
+
+\begin{itemize}
+    \item \texttt{create\_ticket(...)} -- inserts a new ticket and a
+          corresponding ``created'' history row.
+    \item \texttt{assign\_ticket(ticket\_id, developer\_id, changed\_by)} --
+          updates assignment, transitions the ticket to
+          \texttt{in\_progress}, and writes a history entry capturing the
+          old and new assignee.
+    \item \texttt{update\_ticket\_status(ticket\_id, new\_status,
+          changed\_by)} -- atomically updates status, sets
+          \texttt{resolved\_at} when transitioning to \emph{resolved},
+          and logs the change.
+    \item \texttt{get\_ticket\_details(ticket\_id)} -- returns the joined
+          ticket row alongside its full history as a multi-result-set
+          procedure.
+\end{itemize}
+
+\subsection{User-Defined Function: SLA Compliance}
+
+A deterministic SQL function \texttt{get\_sla\_compliance(ticket\_id)}
+returns \texttt{'compliant'} or \texttt{'breached'} based on the priority
+of the ticket and the elapsed time between \texttt{created\_at} and
+either \texttt{resolved\_at} or \texttt{NOW()}. The SLA budget per
+priority is encoded in the function:
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+\textbf{Priority} & \textbf{SLA budget} \\
+\midrule
+critical & 4 hours \\
+high     & 24 hours \\
+medium   & 72 hours \\
+low      & 168 hours (7 days) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Triggers}
+
+Two triggers keep the audit log honest even when callers bypass the
+stored procedures:
+
+\begin{itemize}
+    \item \texttt{after\_ticket\_update} -- fires after any update to a
+          ticket; if the status changed, inserts a
+          \texttt{status\_auto} entry into \texttt{ticket\_history}.
+    \item \texttt{before\_ticket\_delete} -- fires before deletion and
+          records a \texttt{deleted} entry, so that the audit trail
+          survives the row.
+\end{itemize}
+
+% -------- Transaction Management --------
+\section{Transaction Management and Concurrency Control}
+
+The system relies on InnoDB's transactional guarantees to satisfy the
+ACID properties:
+
+\begin{itemize}
+    \item \textbf{Atomicity} -- multi-statement procedures such as
+          \texttt{create\_ticket} (insert ticket + insert history) execute
+          within a single transaction so either both rows are written or
+          neither.
+    \item \textbf{Consistency} -- enforced by primary keys, unique
+          constraints (\texttt{users.username}, \texttt{users.email},
+          \texttt{developers.user\_id}), foreign keys, and ENUM domains.
+    \item \textbf{Isolation} -- the default \texttt{REPEATABLE READ}
+          isolation level of InnoDB, combined with row-level locking
+          taken implicitly during updates, prevents lost updates between
+          concurrent assignment or status changes on the same ticket.
+    \item \textbf{Durability} -- guaranteed by InnoDB's redo log and
+          fsync-on-commit.
+\end{itemize}
+
+The application connects to MySQL through a connection pool with
+\texttt{autocommit=True} on idempotent reads, and explicit transactions
+on multi-statement writes, ensuring that pooled connections do not leak
+transactional state across requests.
+
+% -------- Tools --------
+\section{Tools and Technologies Used}
+
+\begin{itemize}
+    \item \textbf{DBMS:} MySQL 8 (InnoDB engine).
+    \item \textbf{Query language:} SQL (DDL, DML, stored procedures,
+          triggers, functions, views).
+    \item \textbf{Service layer:} Python 3 with FastAPI and
+          \texttt{mysql-connector-python} (used only as a thin façade so
+          the DBMS features can be exercised end-to-end).
+    \item \textbf{Containerization:} Docker and Docker Compose for
+          reproducible MySQL + service deployment.
+    \item \textbf{Tooling:} MySQL Workbench for schema inspection and
+          query profiling; \texttt{pytest} for regression tests against
+          the database surface.
+\end{itemize}
+
+% -------- Expected Outcomes --------
+\section{Expected Outcomes}
+
+\begin{itemize}
+    \item A fully normalized (3NF/BCNF) and operational database schema
+          covering users, software, developers, tickets, and ticket
+          history.
+    \item Encapsulated business logic in the database: stored procedures
+          for ticket lifecycle, triggers for audit logging, and a
+          deterministic function for SLA compliance.
+    \item Aggregated reporting views supporting workload, software-level,
+          and resolution-time analytics with single-query access.
+    \item Verified data integrity, traceability, and consistency under
+          concurrent multi-user access.
+\end{itemize}
+
+% -------- Future Scope --------
+\section{Future Scope}
+
+\begin{itemize}
+    \item Normalize \texttt{skill\_set} into a \texttt{skills} and
+          \texttt{developer\_skills} relation to support skill-based
+          auto-assignment of tickets.
+    \item Add SLA-breach notifications via a scheduled event in MySQL
+          (\texttt{CREATE EVENT}) that scans open tickets nightly.
+    \item Build richer reporting (mean time to resolve, SLA compliance
+          rates, hot-spot software) using window functions.
+    \item Integrate full-text search on ticket titles and descriptions
+          for faster duplicate detection.
+    \item Extend the role model to support multi-tenant organisations
+          with per-tenant data isolation.
+\end{itemize}
+
+\end{document}

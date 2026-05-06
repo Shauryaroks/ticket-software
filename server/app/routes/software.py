@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import List
 from .. import database
 from ..auth import get_current_user
-from ..models import SoftwareCreate, SoftwareUpdate, SoftwareResponse
+from ..models import SoftwareCreate, SoftwareUpdate, SoftwareResponse, SoftwareStats
 
 router = APIRouter(prefix="/api/software", tags=["software"])
 
@@ -30,6 +30,19 @@ def create_software(
         "SELECT * FROM software WHERE id = %s", (software_id,)
     )
     return result
+
+
+# IMPORTANT: keep above /{software_id} per route-ordering trap.
+# Phase 16-01 / D-81 — FastAPI matches routes in source order; if /stats is
+# declared after /{software_id} it gets matched as software_id="stats" → 404.
+@router.get("/stats", response_model=List[SoftwareStats])
+def get_software_stats(current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required")
+    rows = database.execute_query_all(
+        "SELECT * FROM software_ticket_stats ORDER BY total_tickets DESC"
+    )
+    return rows or []
 
 
 @router.get("/{software_id}", response_model=SoftwareResponse)

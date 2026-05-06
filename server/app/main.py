@@ -6,7 +6,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from .routes import auth, users, software, developers, tickets
+from .routes import auth, users, software, developers, tickets, history
 from .auth import get_current_user
 
 limiter = Limiter(key_func=get_remote_address)
@@ -73,6 +73,7 @@ app.include_router(users.router)
 app.include_router(software.router)
 app.include_router(developers.router)
 app.include_router(tickets.router)
+app.include_router(history.router)
 
 
 @app.get("/api/health")

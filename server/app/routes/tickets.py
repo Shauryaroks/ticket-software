@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from datetime import datetime, timedelta
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
 from typing import List, Optional
 from .. import database
 from ..auth import get_current_user
@@ -9,9 +10,14 @@ from ..models import (
     TicketStatus,
     TicketSummary,
     TicketHistoryResponse,
+    SLAResponse,
+    StatusUpdate,
 )
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
+
+# Phase 14-01 / D-53 — priority → SLA hours mapping (mirrors get_sla_compliance SP).
+_SLA_HOURS = {"critical": 4, "high": 24, "medium": 72, "low": 168}
 
 
 def verify_ticket_access(ticket_id: int, user_id: int, role: str):
@@ -20,9 +26,12 @@ def verify_ticket_access(ticket_id: int, user_id: int, role: str):
         return database.execute_query_one(
             "SELECT id FROM tickets WHERE id = %s", (ticket_id,)
         )
+    # For developers: assigned_to stores developer.id, not user.id
+    # So we need to join through the developers table
     return database.execute_query_one(
-        """SELECT id FROM tickets
-           WHERE id = %s AND (reported_by = %s OR assigned_to = %s)""",
+        """SELECT t.id FROM tickets t
+           LEFT JOIN developers d ON t.assigned_to = d.id
+           WHERE t.id = %s AND (t.reported_by = %s OR d.user_id = %s)""",
         (ticket_id, user_id, user_id),
     )
 
@@ -65,9 +74,31 @@ def list_tickets(
     if current_user["role"] == "admin":
         query = base_select + " WHERE 1=1"
         params: list = []
+    elif current_user["role"] == "developer" and unassigned is True:
+        # Special case: developers querying unassigned tickets can see ALL unassigned
+        # tickets (for the queue/pickup functionality). This enables them to claim work.
+        query = base_select + " WHERE 1=1"
+        params = []
     else:
-        query = base_select + " WHERE (t.reported_by = %s OR t.assigned_to = %s)"
-        params = [current_user["id"], current_user["id"]]
+        # For developers: match tickets they reported OR tickets assigned to their developer record.
+        # assigned_to stores developer.id, not user.id, so we need to look up developer_id.
+        # For employees: only match tickets they reported.
+        if current_user["role"] == "developer":
+            dev_row = database.execute_query_one(
+                "SELECT id FROM developers WHERE user_id = %s", (current_user["id"],)
+            )
+            developer_id = dev_row["id"] if dev_row else None
+            if developer_id:
+                query = base_select + " WHERE (t.reported_by = %s OR t.assigned_to = %s)"
+                params = [current_user["id"], developer_id]
+            else:
+                # Developer user with no developer record — show only reported tickets
+                query = base_select + " WHERE t.reported_by = %s"
+                params = [current_user["id"]]
+        else:
+            # Employee: only see tickets they reported
+            query = base_select + " WHERE t.reported_by = %s"
+            params = [current_user["id"]]
 
     if software_id is not None:
         query += " AND t.software_id = %s"
@@ -160,6 +191,42 @@ def get_ticket_history(ticket_id: int, current_user: dict = Depends(get_current_
     return history or []
 
 
+@router.get("/{ticket_id}/sla", response_model=SLAResponse)
+def get_ticket_sla(ticket_id: int, current_user: dict = Depends(get_current_user)):
+    """Return SLA compliance + countdown payload (D-51, 7 fields).
+
+    Row-level access scoping per security domain (V4 ASVS): cross-tenant
+    requests get 404 instead of leaking SLA data (BOLA prevention).
+    """
+    access = verify_ticket_access(ticket_id, current_user["id"], current_user["role"])
+    if not access:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    ticket = database.execute_query_one(
+        "SELECT id, priority, created_at, resolved_at FROM tickets WHERE id = %s",
+        (ticket_id,),
+    )
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    compliance = database.execute_query_one(
+        "SELECT get_sla_compliance(%s) AS status", (ticket_id,)
+    )
+    sla_hours = _SLA_HOURS.get(ticket["priority"], 168)
+    end_ts = ticket["resolved_at"] or datetime.now()
+    hours_used = int((end_ts - ticket["created_at"]).total_seconds() // 3600)
+
+    return SLAResponse(
+        ticket_id=ticket["id"],
+        status=compliance["status"],
+        priority=ticket["priority"],
+        sla_hours=sla_hours,
+        hours_used=hours_used,
+        due_at=ticket["created_at"] + timedelta(hours=sla_hours),
+        resolved_at=ticket["resolved_at"],
+    )
+
+
 @router.post("/{ticket_id}/assign")
 def assign_ticket(
     ticket_id: int,
@@ -203,13 +270,33 @@ def assign_ticket(
 @router.post("/{ticket_id}/status")
 def update_ticket_status(
     ticket_id: int,
-    new_status: str,
+    new_status: Optional[str] = Query(None),       # legacy — Phase 14 callers (UI-02)
+    body: Optional[StatusUpdate] = Body(None),     # Phase 16-01 / D-82 — new JSON body
     current_user: dict = Depends(get_current_user),
 ):
-    valid_statuses = ["open", "in_progress", "resolved", "closed", "rejected"]
-    if new_status not in valid_statuses:
+    # Resolve effective status + reason: body wins if provided.
+    if body is not None:
+        status_value = body.status
+        reason = body.reason
+    elif new_status is not None:
+        status_value = new_status
+        reason = None
+    else:
         raise HTTPException(
-            status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}"
+            status_code=422,
+            detail="status required (body or query param)",
+        )
+
+    # Sanitize reason — strip the "|reason=" delimiter so attackers can't inject
+    # a forged delimiter into the storage representation. Phase 16-01 / D-82.
+    if reason is not None:
+        reason = reason.replace("|reason=", "").strip()
+
+    valid_statuses = ["open", "in_progress", "resolved", "closed", "rejected"]
+    if status_value not in valid_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status. Must be one of: {valid_statuses}",
         )
 
     ticket = database.execute_query_one(
@@ -220,23 +307,28 @@ def update_ticket_status(
 
     old_status = ticket["status"]
 
-    if new_status == "resolved":
+    if status_value == "resolved":
         database.execute_update(
             "UPDATE tickets SET status = %s, resolved_at = NOW() WHERE id = %s",
-            (new_status, ticket_id),
+            (status_value, ticket_id),
         )
     else:
         database.execute_update(
             "UPDATE tickets SET status = %s WHERE id = %s",
-            (new_status, ticket_id),
+            (status_value, ticket_id),
         )
+
+    # Append reason to new_value when provided (D-82, no schema migration).
+    new_value_stored = (
+        f"{status_value}|reason={reason}" if reason else status_value
+    )
 
     database.execute_update(
         "INSERT INTO ticket_history (ticket_id, changed_by, change_type, old_value, new_value) VALUES (%s, %s, %s, %s, %s)",
-        (ticket_id, current_user["id"], "status_changed", old_status, new_status),
+        (ticket_id, current_user["id"], "status_changed", old_status, new_value_stored),
     )
 
-    return {"message": f"Status updated to {new_status}"}
+    return {"message": f"Status updated to {status_value}"}
 
 
 @router.get("/{ticket_id}", response_model=TicketResponse)

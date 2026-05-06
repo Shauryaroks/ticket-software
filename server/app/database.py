@@ -234,9 +234,8 @@ def init_db():
             FROM tickets t
             JOIN software s ON t.software_id = s.id
             JOIN users u1 ON t.reported_by = u1.id
-            LEFT JOIN developers dev ON t.assigned_to = dev.id
-            LEFT JOIN users u2 ON dev.user_id = u2.id
             LEFT JOIN developers d ON t.assigned_to = d.id
+            LEFT JOIN users u2 ON d.user_id = u2.id
             WHERE t.id = p_ticket_id;
             
             SELECT * FROM ticket_history WHERE ticket_id = p_ticket_id ORDER BY timestamp DESC;
@@ -308,21 +307,43 @@ def init_db():
     conn.close()
 
 
-connection_pool = pooling.MySQLConnectionPool(
-    pool_name="app_pool",
-    pool_size=10,
-    pool_reset_session=True,
-    host=DB_HOST,
-    port=DB_PORT,
-    user=DB_USER,
-    password=DB_PASSWORD,
-    database=DB_NAME,
-)
+_connection_pool = None
+
+
+def _get_pool():
+    """Lazy pool initialization. The pool isn't constructed until first use,
+    so module-import (e.g., during pytest collection) doesn't open a DB connection.
+    Pool config is captured here once.
+
+    Rationale: mysql-connector-python==9.1.0's MySQLConnectionPool constructor
+    is EAGER — it calls add_connection() → connect() at __init__ time. Plan
+    11-01's deviation discovered this; Plan 11-02 lazifies the pool so the
+    D-26 phase exit gate (`pytest --collect-only` works without a live DB)
+    is achievable.
+
+    autocommit=True (FIX-08 / D-29 / PITFALLS D3) prevents transaction state
+    leak across requests via the pool. The existing conn.commit() calls in
+    execute_insert / execute_update become no-ops but stay (defensive).
+    """
+    global _connection_pool
+    if _connection_pool is None:
+        _connection_pool = pooling.MySQLConnectionPool(
+            pool_name="app_pool",
+            pool_size=10,
+            pool_reset_session=True,
+            autocommit=True,
+            host=DB_HOST,
+            port=DB_PORT,
+            user=DB_USER,
+            password=DB_PASSWORD,
+            database=DB_NAME,
+        )
+    return _connection_pool
 
 
 @contextmanager
 def get_connection():
-    conn = connection_pool.get_connection()
+    conn = _get_pool().get_connection()
     try:
         yield conn
     finally:
@@ -373,6 +394,16 @@ def execute_many(query, params_list, commit=False):
 
 
 def call_procedure(procedure_name, params=None):
+    """Call a stored procedure and return the first result set as a list of dicts.
+
+    All result sets are drained from the cursor via cursor.stored_results()
+    before close — required by mysql-connector-python so multi-result-set SPs
+    (e.g. get_ticket_details emits ticket-row + history-list) don't leave
+    unread results that leak across requests through the pool. See PITFALLS
+    Class D / D3, CONTEXT D-30. Caller audit: zero external callers as of
+    Phase 11; the single-set return preserves the documented contract for
+    any future caller.
+    """
     with get_connection() as conn:
         cursor = conn.cursor(dictionary=True)
         if params:
@@ -380,6 +411,15 @@ def call_procedure(procedure_name, params=None):
             cursor.execute(f"CALL {procedure_name}({placeholders})", params)
         else:
             cursor.execute(f"CALL {procedure_name}()")
-        results = cursor.fetchall()
+
+        # Drain ALL result sets (mysql-connector-python iterator pattern, D-30)
+        all_results = []
+        for result in cursor.stored_results():
+            all_results.append(result.fetchall())
+
         cursor.close()
-        return results
+
+        # Return the first result set (current single-set caller semantics).
+        # Multi-set SPs are still drained above; future callers wanting other
+        # sets can extend this API or read from a module-level last attr.
+        return all_results[0] if all_results else []

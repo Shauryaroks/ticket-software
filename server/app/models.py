@@ -143,6 +143,17 @@ class TicketResponse(BaseModel):
     assigned_to_name: Optional[str] = None
 
 
+# SLA models (Phase 14-01 / D-51 / D-54)
+class SLAResponse(BaseModel):
+    ticket_id: int
+    status: str  # "compliant" | "breached" — string per D-51
+    priority: str
+    sla_hours: int
+    hours_used: int
+    due_at: datetime
+    resolved_at: Optional[datetime] = None  # explicit None per D-02
+
+
 # Ticket History models
 class TicketHistoryResponse(BaseModel):
     id: int
@@ -200,3 +211,23 @@ class SoftwareStats(BaseModel):
     in_progress_tickets: int
     resolved_tickets: int
     closed_tickets: int
+
+
+# Phase 16-01 / D-79, D-80 — system-wide audit trail entry (JOIN-pre-joined).
+class HistoryEntry(BaseModel):
+    id: int
+    ticket_id: int
+    ticket_title: str
+    changed_by: int
+    changed_by_name: Optional[str] = None
+    change_type: str
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
+    timestamp: datetime
+
+
+# Phase 16-01 / D-82 — JSON body for POST /api/tickets/{id}/status.
+# Backward-compat: legacy ?new_status= query param still accepted.
+class StatusUpdate(BaseModel):
+    status: str
+    reason: Optional[str] = None

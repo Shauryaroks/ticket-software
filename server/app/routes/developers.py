@@ -92,6 +92,27 @@ def get_developer_workload(current_user: dict = Depends(get_current_user)):
     return workload or []
 
 
+@router.get("/me")
+def get_my_developer_record(current_user: dict = Depends(get_current_user)):
+    """Return the developer row for the authenticated user, or 404 if none.
+
+    Used by UI-02 (Phase 14-03) to resolve developer_id for the Claim button.
+    Phase 14-01 / FG-3 — solves the developers.id vs users.id mapping problem.
+    """
+    row = database.execute_query_one(
+        """
+        SELECT d.*, u.full_name as user_name, u.email as user_email
+        FROM developers d
+        JOIN users u ON d.user_id = u.id
+        WHERE d.user_id = %s
+        """,
+        (current_user["id"],),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="No developer record for current user")
+    return row
+
+
 @router.get("/{developer_id}", response_model=DeveloperResponse)
 def get_developer(developer_id: int, current_user: dict = Depends(get_current_user)):
     developer = database.execute_query_one(

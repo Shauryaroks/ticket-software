@@ -1,0 +1,61 @@
+/* client/app/globals.css */
+@import "tailwindcss";
+
+@theme {
+  /* GitHub-dark palette — extracted from client/app/page.tsx (Phase 13).
+     Aligned to GitHub Primer dark token names. See .planning/phases/13-frontend-architecture-scaffolding/13-RESEARCH.md R-5. */
+
+  /* Backgrounds */
+  --color-bg-canvas: #0d1117;
+  --color-bg-subtle: #161b22;
+
+  /* Foreground */
+  --color-fg-default: #e6edf3;
+  --color-fg-muted: #8b949e;
+
+  /* Borders */
+  --color-border-default: #30363d;
+  --color-border-emphasis: #484f58;
+
+  /* Accent */
+  --color-accent-primary: #58a6ff;
+
+  /* Semantic states */
+  --color-success: #3fb950;
+  --color-success-bg: #238636;
+  --color-success-emphasis: #2ea043;
+  --color-attention: #f0883e;
+  --color-danger: #da3633;
+  --color-danger-fg: #f85149;
+  --color-purple: #a371f7;
+
+  /* Phase 14 — semantic aliases for badges, pills, surfaces.
+     Extends the GitHub-Primer-dark base palette already defined above. */
+
+  /* Surface aliases */
+  --color-bg-default: #161b22;        /* component surfaces (cards/panels/modals) */
+  --color-bg-emphasis: #21262d;       /* hover/active surfaces */
+
+  /* Subtle/emphasis variants for badges */
+  --color-success-subtle: #0f2e1a;    /* dark green tint */
+  --color-danger-subtle: #2d1517;     /* dark red tint */
+  --color-attention-subtle: #2b1d05;  /* dark amber tint */
+  --color-attention-emphasis: #f0883e;
+  --color-attention-fg: #d29922;
+  --color-accent-subtle: #0c2d6b;     /* dark blue tint */
+  --color-accent-emphasis: #1f6feb;   /* solid accent */
+  --color-accent-fg: #58a6ff;         /* same as primary, semantic alias */
+  --color-neutral-subtle: #161b22;    /* same as bg-subtle, semantic alias */
+  --color-neutral-emphasis: #6e7681;
+  --color-neutral-fg: #8b949e;        /* same as fg-muted, semantic alias */
+
+  /* Text-on-emphasis (for buttons / pills with emphasis bg) */
+  --color-fg-on-emphasis: #ffffff;
+  --color-on-accent: #ffffff;
+}
+
+body {
+  background-color: var(--color-bg-canvas);
+  color: var(--color-fg-default);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}

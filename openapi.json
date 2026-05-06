@@ -389,6 +389,36 @@
         ]
       }
     },
+    "/api/software/stats": {
+      "get": {
+        "tags": [
+          "software"
+        ],
+        "summary": "Get Software Stats",
+        "operationId": "get_software_stats_api_software_stats_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SoftwareStats"
+                  },
+                  "type": "array",
+                  "title": "Response Get Software Stats Api Software Stats Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/api/software/{software_id}": {
       "get": {
         "tags": [
@@ -643,6 +673,31 @@
                   "type": "array",
                   "title": "Response Get Developer Workload Api Developers Workload Get"
                 }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/developers/me": {
+      "get": {
+        "tags": [
+          "developers"
+        ],
+        "summary": "Get My Developer Record",
+        "description": "Return the developer row for the authenticated user, or 404 if none.\n\nUsed by UI-02 (Phase 14-03) to resolve developer_id for the Claim button.\nPhase 14-01 / FG-3 \u2014 solves the developers.id vs users.id mapping problem.",
+        "operationId": "get_my_developer_record_api_developers_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           }
@@ -1071,6 +1126,54 @@
         }
       }
     },
+    "/api/tickets/{ticket_id}/sla": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Get Ticket Sla",
+        "description": "Return SLA compliance + countdown payload (D-51, 7 fields).\n\nRow-level access scoping per security domain (V4 ASVS): cross-tenant\nrequests get 404 instead of leaking SLA data (BOLA prevention).",
+        "operationId": "get_ticket_sla_api_tickets__ticket_id__sla_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLAResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tickets/{ticket_id}/assign": {
       "post": {
         "tags": [
@@ -1150,13 +1253,37 @@
           {
             "name": "new_status",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "New Status"
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusUpdate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1305,6 +1432,60 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/history": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "List History",
+        "operationId": "list_history_api_history_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryEntry"
+                  },
+                  "title": "Response List History Api History Get"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -1633,6 +1814,129 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HistoryEntry": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "ticket_id": {
+            "type": "integer",
+            "title": "Ticket Id"
+          },
+          "ticket_title": {
+            "type": "string",
+            "title": "Ticket Title"
+          },
+          "changed_by": {
+            "type": "integer",
+            "title": "Changed By"
+          },
+          "changed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By Name"
+          },
+          "change_type": {
+            "type": "string",
+            "title": "Change Type"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "ticket_id",
+          "ticket_title",
+          "changed_by",
+          "change_type",
+          "timestamp"
+        ],
+        "title": "HistoryEntry"
+      },
+      "SLAResponse": {
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "title": "Ticket Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "priority": {
+            "type": "string",
+            "title": "Priority"
+          },
+          "sla_hours": {
+            "type": "integer",
+            "title": "Sla Hours"
+          },
+          "hours_used": {
+            "type": "integer",
+            "title": "Hours Used"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Due At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "status",
+          "priority",
+          "sla_hours",
+          "hours_used",
+          "due_at"
+        ],
+        "title": "SLAResponse"
+      },
       "SoftwareCreate": {
         "properties": {
           "name": {
@@ -1736,6 +2040,60 @@
         ],
         "title": "SoftwareResponse"
       },
+      "SoftwareStats": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "total_tickets": {
+            "type": "integer",
+            "title": "Total Tickets"
+          },
+          "open_tickets": {
+            "type": "integer",
+            "title": "Open Tickets"
+          },
+          "in_progress_tickets": {
+            "type": "integer",
+            "title": "In Progress Tickets"
+          },
+          "resolved_tickets": {
+            "type": "integer",
+            "title": "Resolved Tickets"
+          },
+          "closed_tickets": {
+            "type": "integer",
+            "title": "Closed Tickets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "total_tickets",
+          "open_tickets",
+          "in_progress_tickets",
+          "resolved_tickets",
+          "closed_tickets"
+        ],
+        "title": "SoftwareStats"
+      },
       "SoftwareUpdate": {
         "properties": {
           "name": {
@@ -1785,6 +2143,30 @@
         },
         "type": "object",
         "title": "SoftwareUpdate"
+      },
+      "StatusUpdate": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "StatusUpdate"
       },
       "TicketCreate": {
         "properties": {
